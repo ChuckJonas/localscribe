@@ -1,0 +1,266 @@
+# localscribe
+
+localscribe turns a video or audio file into a transcript that a language model can read. The transcript has:
+
+- each word with its start time, its end time, and a confidence value,
+- the speaker of each word, with a name when the tool knows the voice,
+- for a video, screen captures at the moments that matter, placed in the text where they were on screen.
+
+Everything runs on your Mac. No audio, video, or text goes to a cloud service.
+
+```markdown
+**Samantha** [00:00:11] So if you
+
+![00:00:12 scene](frames/00-00-12_scene.jpg)
+
+[00:00:12] look at this chart, revenue doubled in the third quarter compared with last year.
+
+**Daniel** [00:00:17] That is a big jump. Which region drove that growth?
+```
+
+## Requirements
+
+- A Mac with Apple Silicon (M1 or newer). The speech models use [MLX](https://github.com/ml-explore/mlx), which runs only on Apple Silicon.
+- [uv](https://docs.astral.sh/uv/). uv installs Python 3.12 and all packages.
+- About 5 GB of disk space: 3.5 GB for the default models and 1 GB for the Python packages.
+
+You do not need to install ffmpeg. The tool uses the ffmpeg binary of the `imageio-ffmpeg` package. If ffmpeg is on your PATH, the tool uses that one.
+
+## Install and first run
+
+1. Clone the repo and install the packages:
+
+   ```bash
+   git clone https://github.com/<owner>/localscribe.git && cd localscribe && uv sync
+   ```
+
+2. Check the setup:
+
+   ```bash
+   uv run localscribe doctor
+   ```
+
+   `doctor` shows each model as "found" with its folder, or as "missing".
+
+3. If you already have models on disk, tell the tool where they are. Refer to [Use the models that you already have](#use-the-models-that-you-already-have). Then run `doctor` again.
+
+4. Download the models that are still missing:
+
+   ```bash
+   uv run localscribe models pull
+   ```
+
+5. Run the tool on a video or audio file:
+
+   ```bash
+   uv run localscribe talk.mp4
+   ```
+
+   The output goes to the folder `talk/` in the current folder.
+
+   The tool reads any file that ffmpeg reads, for example MP4, MOV, MKV, MP3, M4A, WAV, and FLAC. An audio file gets no screen captures.
+
+To make a test video with two speakers and three slides, run `uv run python scripts/make_sample.py`. The script uses the macOS `say` command.
+
+## Use the models that you already have
+
+The tool downloads a model only when it does not find that model on disk. It looks in two places:
+
+1. A folder that you set in `[models.paths]` in a config file.
+2. The Hugging Face cache. The standard `HF_HOME` and `HF_HUB_CACHE` variables set its location.
+
+Make a user config file:
+
+```bash
+uv run localscribe config init
+```
+
+The file is `~/.config/localscribe/config.toml`. For example:
+
+```toml
+[cache]
+hf_home = "/Volumes/models/huggingface"   # the cache that other tools already use
+offline = true                            # never download; a missing model is an error
+
+[models.paths]
+nemotron = "/path/to/Nemotron-3-Diarization"
+```
+
+The tool reads its settings in this order. A later item wins over an earlier item:
+
+1. The defaults.
+2. The user file `~/.config/localscribe/config.toml`.
+3. The project file `./localscribe.toml`.
+4. The file in the `LOCALSCRIBE_CONFIG` variable.
+5. The environment variables `HF_HOME`, `HF_HUB_CACHE`, and `LOCALSCRIBE_OFFLINE`.
+6. The CLI flags, for example `--hf-home`, `--offline`, and `--stt`.
+
+To see the settings in use and the files that they come from, run `uv run localscribe config show`.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `localscribe FILE` | Runs all steps on a video or audio file. This is the same as `localscribe run FILE`. |
+| `localscribe rename OUT 1=Alice 2=Bob --remember` | Names speakers, writes the output files again, and saves voice prints. |
+| `localscribe voices list` | Lists the people with a voice print. |
+| `localscribe voices add NAME FILE` | Makes a voice sample from a file with one speaker. |
+| `localscribe voices remove NAME` | Removes the voice print of a person. |
+| `localscribe models list` | Lists the models, their licenses, and their folders. |
+| `localscribe models pull [NAME ...]` | Downloads the missing models. |
+| `localscribe doctor` | Checks the platform, ffmpeg, the packages, the models, and the settings. |
+| `localscribe config show` | Shows the settings in use. |
+| `localscribe config init [--project]` | Writes an example config file. |
+
+Each step also has its own command: `extract`, `transcribe`, `diarize`, `join`, `frames`, and `write`. Use them to run one step again. For example, `localscribe frames talk/ --frames interval --every 20` takes new frames, and `localscribe write talk/` writes the output files again.
+
+Run `localscribe COMMAND --help` for all options.
+
+## Pipeline
+
+| Step | What it does |
+|---|---|
+| 1. extract | ffmpeg writes the audio as 16 kHz mono WAV and reads the duration and the frame rate. |
+| 2. transcribe | The speech model writes the words with times and confidence values. |
+| 3. diarize | The diarization model writes the speaker turns. It runs at the same time as step 2. |
+| 4. join | Each word gets the speaker whose turns cover most of the word. Voice prints give names. |
+| 5. frames | The tool picks the frame times, writes the images, and drops near-duplicates. |
+| 6. write | The tool writes the output files. |
+
+Each step saves its result in `OUT/.work/`. A new run reuses a saved result when the inputs of the step did not change. For example, a run with a new frame mode does not transcribe the audio again. Use `--fresh` to run every step again. The file `OUT/.work/log.jsonl` holds the run time of each step.
+
+Diarization means "who spoke when". The model finds the speaker turns from the audio. It does not know the names of the speakers.
+
+## Speaker names
+
+The diarization gives each speaker a number: Speaker 1, Speaker 2, and so on. A voice print gives a name to a speaker in each new file.
+
+1. Run the tool on a recording. The transcript shows "Speaker 1" and "Speaker 2".
+2. Name the speakers once:
+
+   ```bash
+   uv run localscribe rename talk/ 1=Alice 2=Bob --remember
+   ```
+
+   The tool writes the output files with the names. `--remember` saves a voice sample of each named speaker.
+3. Run the tool on the next recording. The tool finds Alice and Bob from their voices. A new person stays "Speaker N" until you name that person.
+
+Rules:
+
+- Only a name that you give adds a voice sample. An automatic match never adds a sample. This rule prevents a wrong match from changing a print over time.
+- Each `--remember` adds one sample to the print. Samples from different rooms and microphones make the matches better.
+- A speaker with a score below the threshold stays "Speaker N". The JSON file shows the closest person and the score.
+- A name that you give with `rename` always wins over a match from a voice print.
+- `localscribe rename talk/ 2=` removes the name of speaker 2.
+
+A voice sample is a list of 192 numbers from the SpeechBrain ECAPA model. The tool makes it from the parts of the speaker's turns where no other person talks. The tool does not keep the audio.
+
+Voice prints identify real people. The tool keeps them outside the repo, in `~/.local/share/localscribe/voices/`. Change the folder with `--voices DIR` or `[voices] dir`. Get the consent of a person before you save a print of their voice.
+
+## Screen captures
+
+| Mode | A frame is taken | Use for |
+|---|---|---|
+| `auto` (default) | at scene changes, speaker changes, and cue words, with a minimum gap (`--min-gap 5`) and a maximum gap (`--max-gap 120`) | most videos |
+| `scene` | when the picture changes (`--scene 0.005`) | slides, screen recordings, demos |
+| `transcript` | at each segment start, at each speaker change, and after cue words such as "look at" or "here" | talks where the speaker points at something |
+| `interval` | every N seconds (`--every 30`) | a simple, predictable set |
+| `times` | at given times (`--at 00:01:30,00:04:10`) | a known set of moments |
+| `none` | never | audio only |
+
+The scene detector compares small frames, two times per second. A scene change is a step where at least 0.5% of the pixels change, and at least two times the usual change of the last 10 seconds. The second rule ignores constant motion, such as a person who talks to the camera.
+
+Deduplication compares each frame with the last kept frame. The tool drops the frame when less than 0.3% of the pixels changed (`--dedupe 0.003`). A slide with a new title stays. The same slide again does not.
+
+When two frames are closer than the minimum gap, the tool keeps one. The order of preference is: `times`, `scene`, `cue`, `speaker`.
+
+### Frame notes
+
+A local vision model can write one line for each frame. Then a text-only model can follow the screen without the images. This is off by default.
+
+```bash
+uv run localscribe talk.mp4 --describe --describe-model qwen/qwen3.5-4b
+```
+
+The tool calls a server with the OpenAI chat completions API, for example [LM Studio](https://lmstudio.ai) (`http://localhost:1234/v1`, the default) or Ollama (`http://localhost:11434/v1`). Set the server with `[describe] endpoint`. `localscribe doctor` lists the models of the server.
+
+## Output files
+
+| File | Holds |
+|---|---|
+| `transcript.md` | The transcript by speaker turn with `[00:04:10]` times, and each frame as an image link at its time. Give this file to a model. |
+| `transcript.json` | The source facts, the models, the speakers and their match scores, the segments, the words (start, end, text, speaker, confidence), the speaker turns, and the frames (time, file, reason, note). |
+| `transcript.srt`, `transcript.vtt` | Subtitles with speaker names. |
+| `frames/` | The images, named by time and reason, for example `00-04-10_scene.jpg`. |
+
+In `transcript.md`, a word with a confidence below 0.35 has the mark `(?)`. Change the limit with `[transcribe] low_confidence`. The value 0 turns the mark off.
+
+## Models
+
+| Name | Kind | Hugging Face repo | License |
+|---|---|---|---|
+| `whisper-turbo` (default) | speech | `mlx-community/whisper-large-v3-turbo` | MIT |
+| `whisper-large` | speech | `mlx-community/whisper-large-v3-mlx` | MIT |
+| `parakeet` | speech | `mlx-community/parakeet-tdt-0.6b-v3` | CC-BY-4.0 |
+| `nemotron` (default) | diarization, up to 8 speakers | `nvidia/Nemotron-3-Diarization` | OpenMDW-1.1 |
+| `ecapa` | voice prints | `speechbrain/spkrec-ecapa-voxceleb` | Apache-2.0 |
+
+- Whisper turbo is the default. It gives punctuation, casing, and a confidence for each word.
+- Parakeet is about two times faster. It needs the optional install `uv sync --extra parakeet`. It has no prompt, so `--vocab` has no effect on it.
+- No model needs a Hugging Face login token.
+
+### Rare names and brands
+
+Speech models often get rare names and brands wrong. Give the tool a word list:
+
+```bash
+uv run localscribe talk.mp4 --vocab "Acme, Kubernetes, Nemotron"
+```
+
+```bash
+uv run localscribe talk.mp4 --vocab @words.txt
+```
+
+Whisper reads the list as earlier text, so these words become more likely. The `(?)` mark shows the words that the model was not sure about.
+
+## Known limits
+
+- The tool runs only on macOS with Apple Silicon.
+- Overlapping speech can mix words between speakers. Diarization reduces this problem, but cannot remove it.
+- The diarization model finds up to 8 speakers.
+- Steps 2 and 3 read the whole audio file into memory. The tool is tested on short recordings. A recording of several hours can need much memory.
+- pyannote is not supported yet.
+
+## Development
+
+Run the unit tests:
+
+```bash
+uv run pytest
+```
+
+Run the end-to-end test. It needs the models on disk:
+
+```bash
+uv run pytest -m models
+```
+
+The source is in `src/localscribe/`. Each module has one job:
+
+| Module | Job |
+|---|---|
+| `cli.py` | The commands and the options. |
+| `config.py` | The settings and their order of precedence. |
+| `models.py` | The model list, and where each model is on disk. |
+| `media.py` | Everything that runs ffmpeg, and the scene detector. |
+| `stt.py`, `diarize.py` | The speech models and the diarization model. |
+| `join.py` | The speaker of each word, and the segments. |
+| `voices.py` | Voice prints and matching. |
+| `frames.py`, `describe.py` | Frame times, deduplication, and frame notes. |
+| `write.py` | The output files. |
+| `pipeline.py` | The steps, and the reuse of saved results. |
+| `work.py` | The data types and the work folder. |
+
+## License
+
+MIT. The models have their own licenses. Refer to the table in [Models](#models).

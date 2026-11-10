@@ -1,0 +1,46 @@
+[project]
+name = "localscribe"
+version = "0.1.0"
+description = "Turn a video or audio file into a transcript with word times, speaker names, and screen captures. Runs locally on Apple Silicon."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12,<3.13"
+classifiers = [
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+]
+dependencies = [
+    "numpy==2.2.6",
+    "soundfile==0.13.1",
+    "imageio-ffmpeg==0.6.0",
+    "huggingface-hub==2.4.0",
+    "mlx-whisper==0.4.3",
+    "transformers==5.22.1",
+    "torch==2.7.1",
+    "torchaudio==2.7.1",
+    "speechbrain==1.1.2",
+    "pillow==11.3.0",
+]
+
+[project.optional-dependencies]
+parakeet = ["parakeet-mlx==0.7.0"]
+
+[project.scripts]
+localscribe = "localscribe.cli:main"
+
+[dependency-groups]
+dev = ["pytest==8.4.1"]
+
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/localscribe"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["models: the test loads real models and needs them in the cache"]
+addopts = "-m 'not models'"

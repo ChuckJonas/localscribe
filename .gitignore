@@ -1,0 +1,24 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+
+# Sample videos and outputs. scripts/make_sample.py makes the sample again.
+samples/
+*.mp4
+*.mov
+*.m4a
+*.wav
+.work/
+frames/
+
+# Voice prints identify real people. Never commit them.
+voices/
+*.voice.json
+
+# Local settings can hold personal paths.
+localscribe.toml
+.DS_Store
