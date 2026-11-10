@@ -52,3 +52,18 @@ def test_full_run(sample, tmp_path, monkeypatch):
     assert main([str(sample), "--out", str(out2), "--voices", str(voices), "--frames", "none"]) == 0
     md2 = (out2 / "transcript.md").read_text()
     assert "**Samantha**" in md2 and "**Daniel**" in md2
+
+
+def test_live_session_from_a_file(sample, tmp_path, monkeypatch):
+    from localscribe.cli import main
+
+    monkeypatch.setenv("LOCALSCRIBE_OFFLINE", "1")
+    out = tmp_path / "live"
+    assert main(["live", "--input-file", str(sample), "--fast", "--out", str(out),
+                 "--voices", str(tmp_path / "no-voices")]) == 0
+    draft = (out / "transcript.live.md").read_text()
+    assert "**Speaker 1**" in draft and "**Speaker 2**" in draft
+    assert "revenue doubled" in draft.lower()
+    assert (out / "recording.wav").exists()
+    final = (out / "transcript.md").read_text()
+    assert "**Speaker 1**" in final and "**Speaker 2**" in final

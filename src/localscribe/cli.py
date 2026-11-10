@@ -1,6 +1,7 @@
 """The command line interface.
 
     localscribe FILE [options]               run all steps on a video or audio file
+    localscribe live [--device NAME]         record and transcribe while people speak
     localscribe rename OUT 1=Alice --remember
     localscribe voices list | add | remove
     localscribe models list | pull
@@ -18,7 +19,7 @@ from pathlib import Path
 from . import __version__
 from . import config as config_mod
 
-COMMANDS = {"run", "extract", "transcribe", "diarize", "join", "frames", "write", "rename", "voices", "models",
+COMMANDS = {"run", "live", "extract", "transcribe", "diarize", "join", "frames", "write", "rename", "voices", "models",
             "doctor", "config"}
 
 
@@ -46,7 +47,7 @@ def add_model_options(p: argparse.ArgumentParser) -> None:
     g.add_argument("--diarize", help="Diarization model: nemotron (default), none.")
     g.add_argument("--language", help="The language code, for example en. Default: detect.")
     g.add_argument("--vocab", help="Names and brands for the speech model: \"Acme, Kubernetes\" or @words.txt.")
-    g.add_argument("--device", help="Device for the diarization model: cpu (default) or mps.")
+    g.add_argument("--diarize-device", help="The compute device of the diarization model: cpu (default) or mps.")
 
 
 def add_frame_options(p: argparse.ArgumentParser) -> None:
@@ -67,9 +68,10 @@ def apply_args(settings: config_mod.Settings, args: argparse.Namespace) -> None:
     pairs = {
         "hf_home": "cache.hf_home", "offline": "cache.offline", "voices": "voices.dir",
         "stt": "models.stt", "diarize": "models.diarize", "language": "transcribe.language",
-        "device": "diarize.device", "frame_mode": "frames.mode", "every": "frames.every", "scene": "frames.scene",
+        "diarize_device": "diarize.device", "frame_mode": "frames.mode", "every": "frames.every", "scene": "frames.scene",
         "min_gap": "frames.min_gap", "max_gap": "frames.max_gap", "dedupe": "frames.dedupe",
         "describe": "describe.enabled", "describe_model": "describe.model",
+        "live_device": "live.device", "live_final": "live.final",
     }
     for attr, key in pairs.items():
         value = getattr(args, attr, None)
@@ -102,6 +104,19 @@ def parser() -> argparse.ArgumentParser:
     add_model_options(r)
     add_frame_options(r)
     add_common(r)
+
+    lv = sub.add_parser("live", help="Record from an input device and transcribe while people speak.")
+    lv.add_argument("--out", type=Path, help="The output folder. Default: live-DATE-TIME in the current folder.")
+    lv.add_argument("--device", dest="live_device", help="A part of the input device name, or its number.")
+    lv.add_argument("--list-devices", action="store_true", help="List the input devices and stop.")
+    lv.add_argument("--duration", type=float, help="Stop after this many seconds.")
+    lv.add_argument("--final", dest="live_final", action="store_true", default=None,
+                    help="Run the offline pipeline on the recording at the end. This is the default.")
+    lv.add_argument("--no-final", dest="live_final", action="store_false", help="Keep only the live draft.")
+    lv.add_argument("--input-file", type=Path, help="Use a file as the input, for tests and demos.")
+    lv.add_argument("--fast", action="store_true", help="With --input-file: do not wait for real time.")
+    add_model_options(lv)
+    add_common(lv)
 
     e = sub.add_parser("extract", help="Step 1: write the audio and read the media facts.")
     e.add_argument("file", type=Path)
@@ -189,6 +204,8 @@ def main(argv: list[str] | None = None) -> int:
         if (out / "frames").exists():
             print(f"  {out / 'frames'}/")
         return 0
+    if cmd == "live":
+        return live_command(settings, args)
     if cmd == "extract":
         out = args.out or Path.cwd() / args.file.stem
         pipeline.extract(settings, args.file, WorkDir(out), fresh=True)
@@ -221,6 +238,29 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "config":
         return config_command(settings, args)
     return 2
+
+
+def live_command(settings, args) -> int:
+    import time
+
+    from . import live
+
+    if args.list_devices:
+        for d in live.input_devices():
+            mark = "*" if d["default"] else " "
+            print(f"{mark} {d['index']:3}  {d['name']}  ({d['channels']} ch, {d['rate']} Hz)")
+        print("\n* = the default input")
+        return 0
+    if args.input_file:
+        source = live.FileSource(args.input_file, realtime=not args.fast)
+    else:
+        source = live.DeviceSource(live.find_device(settings.get("live.device")))
+    out = args.out or Path.cwd() / time.strftime("live-%Y%m%d-%H%M%S")
+    files = live.run(settings, out, source, args.duration, bool(settings.get("live.final")))
+    print("\nWrote:")
+    for f in files:
+        print(f"  {f}")
+    return 0
 
 
 def voices_command(settings, args) -> int:

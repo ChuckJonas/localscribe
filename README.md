@@ -102,6 +102,7 @@ To see the settings in use and the files that they come from, run `uv run locals
 | Command | What it does |
 |---|---|
 | `localscribe FILE` | Runs all steps on a video or audio file. This is the same as `localscribe run FILE`. |
+| `localscribe live` | Records from an input device and writes the transcript while people speak. |
 | `localscribe rename OUT 1=Alice 2=Bob --remember` | Names speakers, writes the output files again, and saves voice prints. |
 | `localscribe voices list` | Lists the people with a voice print. |
 | `localscribe voices add NAME FILE` | Makes a voice sample from a file with one speaker. |
@@ -128,6 +129,17 @@ Run `localscribe COMMAND --help` for all options.
 | 6. write | The tool writes the output files. |
 
 Each step saves its result in `OUT/.work/`. A new run reuses a saved result when the inputs of the step did not change. For example, a run with a new frame mode does not transcribe the audio again. Use `--fresh` to run every step again. The file `OUT/.work/log.jsonl` holds the run time of each step.
+
+Long files do not need more memory. The speech model reads the audio in parts of about 10 minutes, each cut at a quiet moment. The diarization model reads it in chunks of 27 seconds and keeps a speaker cache, so the speaker numbers stay the same for the whole file.
+
+Measured on one Apple Silicon Mac with the default models. The times on your Mac can be different:
+
+| Audio | Time | Peak memory |
+|---|---|---|
+| 20 minutes | 22 s | 4.7 GB |
+| 2 hours | 129 s | 5.0 GB |
+
+The Whisper turbo weights alone take 1.6 GB.
 
 Diarization means "who spoke when". The model finds the speaker turns from the audio. It does not know the names of the speakers.
 
@@ -156,6 +168,66 @@ Rules:
 A voice sample is a list of 192 numbers from the SpeechBrain ECAPA model. The tool makes it from the parts of the speaker's turns where no other person talks. The tool does not keep the audio.
 
 Voice prints identify real people. The tool keeps them outside the repo, in `~/.local/share/localscribe/voices/`. Change the folder with `--voices DIR` or `[voices] dir`. Get the consent of a person before you save a print of their voice.
+
+## Live sessions
+
+`localscribe live` records from an input device and prints each line of the transcript while people speak. Live sessions record audio only. They take no screen captures.
+
+```bash
+uv run localscribe live
+```
+
+1. The tool loads the models and prints "Listening".
+2. Each line appears about 2 seconds after the speaker stops:
+
+   ```
+         Samantha  [00:00:00]  Welcome to the quarterly review. I'm Samantha, and I lead the analytics team.
+           Daniel  [00:00:05]  And I'm Daniel. I run the sales team in Europe.
+   ```
+
+3. Press Ctrl+C to stop. Or use `--duration SECONDS`.
+4. The tool runs the offline pipeline on the full recording. The result replaces the draft, because the offline models see the whole recording. Use `--no-final` to keep only the draft.
+
+The output folder is `live-DATE-TIME/` in the current folder, or the folder in `--out`. It holds:
+
+| File | Holds |
+|---|---|
+| `recording.wav` | All audio of the session, 16 kHz mono. |
+| `transcript.live.md` | The draft that the session wrote while people spoke. |
+| `transcript.md`, `.json`, `.srt`, `.vtt` | The result of the final pass. |
+
+How a live session works:
+
+- The streaming mode of the diarization model gives the speaker activity every 10 ms. The same activity shows where speech starts and stops.
+- An utterance ends at a pause of 0.6 seconds (`[live] silence`). An utterance longer than 25 seconds is cut at its quietest moment.
+- The speech model transcribes each utterance with the end of the text before it as context.
+- A known voice gets its name when the speaker has 3 seconds of clean speech. Lines before that show "Speaker N".
+
+### Input devices
+
+```bash
+uv run localscribe live --list-devices
+```
+
+```bash
+uv run localscribe live --device "MacBook"
+```
+
+`--device` takes a part of the device name or its number. The default is the default input of the Mac.
+
+macOS asks for the Microphone permission on the first run. The permission goes to the app that runs the command, for example Terminal or your editor. If the input stays silent, the tool shows a note. Then check System Settings > Privacy & Security > Microphone.
+
+### Calls
+
+A microphone records the people in the room. To record the other people on a video call, send the call audio to a virtual input device, for example [BlackHole](https://github.com/ExistentialAudio/BlackHole). Then select that device with `--device`. To record both your voice and the call, make an aggregate device in the Audio MIDI Setup app. Direct capture of the system audio is planned.
+
+### Test without a microphone
+
+`--input-file FILE` uses a file as the input, at the speed of speech. Add `--fast` to process it as fast as possible.
+
+```bash
+uv run localscribe live --input-file samples/demo.mp4
+```
 
 ## Screen captures
 
@@ -228,8 +300,8 @@ Whisper reads the list as earlier text, so these words become more likely. The `
 - The tool runs only on macOS with Apple Silicon.
 - Overlapping speech can mix words between speakers. Diarization reduces this problem, but cannot remove it.
 - The diarization model finds up to 8 speakers.
-- Steps 2 and 3 read the whole audio file into memory. The tool is tested on short recordings. A recording of several hours can need much memory.
 - pyannote is not supported yet.
+- Live sessions record one input device. They cannot record the system audio directly yet.
 
 ## Development
 
@@ -259,6 +331,7 @@ The source is in `src/localscribe/`. Each module has one job:
 | `frames.py`, `describe.py` | Frame times, deduplication, and frame notes. |
 | `write.py` | The output files. |
 | `pipeline.py` | The steps, and the reuse of saved results. |
+| `live.py` | Live sessions: input devices, utterances, and the draft transcript. |
 | `work.py` | The data types and the work folder. |
 
 ## License

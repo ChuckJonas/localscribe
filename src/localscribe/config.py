@@ -60,6 +60,16 @@ DEFAULTS: dict[str, Any] = {
         "max_width": 1280,
         "cue_words": ["this", "here", "look at", "on the screen", "you can see", "as you see"],
     },
+    "live": {
+        # The input device: a part of its name, or its number. Empty: the default input of the Mac.
+        "device": "",
+        # An utterance ends at a pause of this many seconds.
+        "silence": 0.6,
+        # A longer utterance is cut, so that a long monologue still appears.
+        "max_utterance": 25.0,
+        # Run the offline pipeline on the recording at the end.
+        "final": True,
+    },
     "describe": {
         "enabled": False,
         # An OpenAI-compatible server, for example LM Studio or Ollama.
@@ -198,6 +208,11 @@ min_gap = 5
 max_gap = 120
 dedupe = 0.003             # drop a frame when less than this fraction changed. 0: off
 max_width = 1280
+
+[live]
+device = ""                # a part of the input device name, or its number. Empty: the default input
+silence = 0.6              # an utterance ends at a pause of this many seconds
+final = true               # run the offline pipeline on the recording at the end
 
 [describe]
 enabled = false

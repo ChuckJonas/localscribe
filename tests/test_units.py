@@ -246,3 +246,22 @@ def test_rename_writes_names_without_models(tmp_path):
     assert wd.names()["S2"]["source"] == "manual"
     with pytest.raises(SystemExit):
         pipeline.rename(settings, wd, {"S9": "Nobody"}, remember=False)
+
+
+# Audio parts -------------------------------------------------------------------------------------
+
+
+def test_audio_parts_cut_at_the_quietest_moment_and_cover_all_audio(tmp_path):
+    import soundfile
+
+    from localscribe.media import SAMPLE_RATE, audio_parts
+
+    rate = SAMPLE_RATE
+    audio = np.full(rate * 50, 0.5, dtype=np.float32)
+    audio[int(rate * 21.0): int(rate * 21.3)] = 0.0  # A pause near the planned cut at 20 s.
+    soundfile.write(str(tmp_path / "a.wav"), audio, rate)
+    parts = list(audio_parts(tmp_path / "a.wav", part_s=20.0, search_s=3.0))
+    offsets = [o for o, _ in parts]
+    assert 21.0 <= offsets[1] <= 21.3
+    assert sum(len(a) for _, a in parts) == len(audio)
+    assert all(abs(o + len(a) / rate - n) < 1e-6 for (o, a), (n, _) in zip(parts, parts[1:]))

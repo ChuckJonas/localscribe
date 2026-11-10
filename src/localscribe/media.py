@@ -157,3 +157,36 @@ def scene_changes(video: Path, threshold: float, fps: float = 2.0, window_s: flo
 def grab_frame(video: Path, time: float, out: Path, max_width: int) -> None:
     scale = f"scale='min({max_width},iw)':-2"
     run(["-y", "-ss", f"{time:.3f}", "-i", str(video), "-frames:v", "1", "-vf", scale, "-q:v", "3", str(out)])
+
+
+def audio_parts(wav: Path, part_s: float = 600.0, search_s: float = 20.0):
+    """Yields (offset, audio) parts of a 16 kHz WAV file, about part_s long. Only one part is in memory.
+
+    Each cut is at the quietest 100 ms within search_s of the planned cut, so that a cut rarely
+    falls inside a word.
+    """
+    import numpy as np
+    import soundfile
+
+    with soundfile.SoundFile(str(wav)) as f:
+        if f.samplerate != SAMPLE_RATE:
+            raise RuntimeError(f"{wav} has {f.samplerate} Hz. Expected {SAMPLE_RATE} Hz.")
+        total = f.frames
+        start = 0
+        while start < total:
+            planned = start + int(part_s * SAMPLE_RATE)
+            if planned + int(search_s * SAMPLE_RATE) >= total:
+                f.seek(start)
+                yield start / SAMPLE_RATE, f.read(total - start, dtype="float32")
+                return
+            f.seek(start)
+            audio = f.read(planned + int(search_s * SAMPLE_RATE) - start, dtype="float32")
+            # Energy of 100 ms windows between planned - search_s and planned + search_s.
+            win = SAMPLE_RATE // 10
+            lo = int((part_s - search_s) * SAMPLE_RATE)
+            region = audio[lo:]
+            n = len(region) // win
+            energy = (region[: n * win].reshape(n, win) ** 2).mean(axis=1)
+            cut = lo + int(np.argmin(energy)) * win + win // 2
+            yield start / SAMPLE_RATE, audio[:cut]
+            start += cut
