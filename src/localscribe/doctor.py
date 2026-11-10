@@ -48,7 +48,7 @@ def run(settings: Settings) -> int:
 
     print("Packages")
     for package, required in [("mlx", True), ("mlx-whisper", True), ("torch", True), ("transformers", True),
-                              ("speechbrain", True), ("parakeet-mlx", False)]:
+                              ("speechbrain", True), ("librosa", True), ("parakeet-mlx", False)]:
         v = version(package)
         if v:
             line(OK, f"{package} {v}")
