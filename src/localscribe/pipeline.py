@@ -204,7 +204,24 @@ def write(settings: Settings, wd: WorkDir) -> list[Path]:
     with wd.step("write"):
         files = write_all(wd.out, source, words, segments, turns, wd.names(), wd.frames(), models,
                           float(settings.get("transcribe.low_confidence")))
+        files += write_clean_text(wd, source, words, segments, bool(turns))
     return files
+
+
+def write_clean_text(wd: WorkDir, source: dict, words, segments, with_speakers: bool) -> list[Path]:
+    """The files of the last cleanup task, when its text belongs to the current transcript."""
+    from . import tasks
+    from .write import write_clean
+
+    if not wd.has("clean.json"):
+        return []
+    clean = tasks.load_clean(wd, segments)
+    if clean is None:
+        print("[write] The clean text is from an older transcript. Run the cleanup task again.", flush=True)
+        return []
+    clean_words, clean_segments = tasks.clean_transcript(words, segments, clean)
+    return write_clean(wd.out / clean["output"], source, clean_words, clean_segments, wd.names(), wd.frames(),
+                       with_speakers)
 
 
 # All steps ---------------------------------------------------------------------------------------

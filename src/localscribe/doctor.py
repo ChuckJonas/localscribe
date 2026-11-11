@@ -93,7 +93,9 @@ def run(settings: Settings) -> int:
     if settings.get("describe.enabled"):
         from .describe import models_on
 
-        endpoint = settings.get("describe.endpoint")
+        from .llm import endpoint_of
+
+        endpoint = endpoint_of(settings, "describe")
         try:
             found = models_on(endpoint)
             model = settings.get("describe.model")
@@ -108,6 +110,32 @@ def run(settings: Settings) -> int:
             line(WARN, f"{endpoint} does not answer ({e.__class__.__name__}). Start the server or turn off describe.")
     else:
         line(OK, "off (turn on with --describe or [describe] enabled = true)")
+
+    print("Tasks")
+    from . import llm, tasks
+
+    endpoint = llm.endpoint_of(settings)
+    used = sorted({tasks.get(settings, n).model for n in tasks.names(settings)} - {""})
+    if not used:
+        line(OK, "no text model set (set one with [llm] model to use 'localscribe task')")
+    else:
+        try:
+            found = llm.models_on(endpoint, settings=settings)
+            for model in used:
+                if model not in found:
+                    line(WARN, f"{endpoint} does not list '{model}'. The server has: {', '.join(found)}")
+                    continue
+                size = tasks.loaded_context(settings, model)
+                want = int(settings.get("llm.context_tokens"))
+                if size and size < want:
+                    line(WARN, f"{model}: the server loaded it with a context of {size} tokens. "
+                               f"[llm] context_tokens is {want}. Set it to {size} or less.")
+                else:
+                    line(OK, f"{endpoint}: {model}" + (f" (context {size} tokens)" if size else ""))
+        except Exception as e:  # noqa: BLE001
+            line(WARN, f"{endpoint} does not answer ({e.__class__.__name__}). Start the server to run tasks.")
+    auto = settings.get("llm.after_run")
+    line(OK, f"after each run: {', '.join(auto) if auto else 'none'}")
 
     print()
     print("No problems found." if problems == 0 else f"{problems} problem(s) found.")

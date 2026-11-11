@@ -17,6 +17,53 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+CLEANUP_PROMPT = """\
+Clean up this transcript from a speech-to-text model.
+- Correct the words that the model heard wrong. Use the words near them and the notes.
+- Correct the spelling of names and terms. Use the notes and the glossary.
+- Add punctuation and capital letters.
+- Remove filler words such as "um" and "uh", and words that the speaker repeated by mistake.
+- Do not change the meaning. Do not summarize. Do not add words that the speaker did not say.
+
+Notes from the user about this recording (can be empty):
+{context}
+
+Glossary (can be empty): {vocab}
+"""
+
+SUMMARY_PROMPT = """\
+Below is the transcript of a recording: {title}, {duration}. Speakers: {speakers}.
+
+Write a summary in Markdown:
+1. One paragraph that says what the recording is about.
+2. The main points, as a list, in the order that they come up.
+3. The decisions, as a list. Leave out this part if there are no decisions.
+
+Use the names of the speakers. Use only facts from the transcript. Write in the language of the transcript.
+
+Notes from the user about this recording (can be empty):
+{context}
+
+Transcript:
+{transcript}
+"""
+
+ACTIONS_PROMPT = """\
+Below is the transcript of a recording: {title}, {duration}. Speakers: {speakers}.
+
+List the action items. An action item is a task that a person agreed to do, or that a person was asked to do.
+Write a Markdown list. For each item, give the task, the owner, the due date, and the time in the transcript,
+for example [00:12:30]. Leave out the owner or the due date if the transcript does not give it.
+If there are no action items, write "No action items."
+Use only facts from the transcript. Write in the language of the transcript.
+
+Notes from the user about this recording (can be empty):
+{context}
+
+Transcript:
+{transcript}
+"""
+
 DEFAULTS: dict[str, Any] = {
     "cache": {
         # Empty: use the Hugging Face default (~/.cache/huggingface).
@@ -72,10 +119,38 @@ DEFAULTS: dict[str, Any] = {
     },
     "describe": {
         "enabled": False,
-        # An OpenAI-compatible server, for example LM Studio or Ollama.
-        "endpoint": "http://localhost:1234/v1",
+        # Empty: the [llm] endpoint.
+        "endpoint": "",
         "model": "",
         "prompt": "Describe what this screen shows in one sentence. Name visible titles, charts, and code.",
+    },
+    "llm": {
+        # A server with the OpenAI chat completions API, for example LM Studio or Ollama.
+        "endpoint": "http://localhost:1234/v1",
+        # The text model for the tasks. A task can set its own model.
+        "model": "",
+        "api_key": "",
+        # Seconds to wait for one answer.
+        "timeout": 900,
+        # The context length of the loaded model. A longer transcript goes to the model in parts.
+        "context_tokens": 32000,
+        # More fields for each request, for example {temperature = 0.2}.
+        "options": {"temperature": 0.2},
+        # The tasks to run at the end of each run and live session.
+        "after_run": [],
+    },
+    "tasks": {
+        "cleanup": {
+            "kind": "cleanup",
+            "output": "transcript.clean.md",
+            # A clean line must keep this fraction of the words, else the original line stays.
+            "min_similarity": 0.6,
+            # The characters of transcript in one request.
+            "batch_chars": 6000,
+            "prompt": CLEANUP_PROMPT,
+        },
+        "summary": {"output": "summary.md", "prompt": SUMMARY_PROMPT},
+        "actions": {"output": "actions.md", "prompt": ACTIONS_PROMPT},
     },
 }
 
@@ -216,6 +291,24 @@ final = true               # run the offline pipeline on the recording at the en
 
 [describe]
 enabled = false
-endpoint = "http://localhost:1234/v1"
+endpoint = ""              # empty: the [llm] endpoint
 model = ""                 # a vision model of the server, for example "qwen/qwen3.5-4b"
+
+[llm]
+endpoint = "http://localhost:1234/v1"   # LM Studio. Ollama: http://localhost:11434/v1
+model = ""                 # the text model for the tasks, for example "qwen/qwen3-32b"
+context_tokens = 32000     # the context length of the loaded model
+after_run = []             # tasks to run after each run, for example ["cleanup", "summary"]
+
+# A task is a prompt with a name. Run it with: localscribe task OUT NAME
+# The prompt can use {transcript}, {context}, {speakers}, {vocab}, {title}, {duration}, {date}.
+# The built-in tasks are cleanup, summary, and actions. A table with the same name changes them.
+#
+# [tasks.questions]
+# prompt = "List the open questions in this meeting.\\n\\n{transcript}"
+# output = "questions.md"
+# model = "google/gemma-4-12b"   # optional: a different model for this task
+#
+# [tasks.summary]
+# prompt_file = "~/.config/localscribe/prompts/summary.md"
 """

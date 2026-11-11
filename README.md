@@ -8,6 +8,8 @@ localscribe turns a video or audio file into a transcript that a language model 
 
 Everything runs on your Mac. No audio, video, or text goes to a cloud service.
 
+A local text model can then clean up the transcript, or write a summary and a list of action items. You write these tasks as prompts in the settings file.
+
 ```markdown
 **Samantha** [00:00:11] So if you
 
@@ -104,6 +106,8 @@ To see the settings in use and the files that they come from, run `uv run locals
 | `localscribe FILE` | Runs all steps on a video or audio file. This is the same as `localscribe run FILE`. |
 | `localscribe live` | Records from an input device and writes the transcript while people speak. |
 | `localscribe rename OUT 1=Alice 2=Bob --remember` | Names speakers, writes the output files again, and saves voice prints. |
+| `localscribe task OUT summary actions` | Runs tasks with a local text model. See [Tasks](#tasks). |
+| `localscribe task --list` | Lists the tasks, their output files, and their models. |
 | `localscribe voices list` | Lists the people with a voice print. |
 | `localscribe voices add NAME FILE` | Makes a voice sample from a file with one speaker. |
 | `localscribe voices remove NAME` | Removes the voice print of a person. |
@@ -127,6 +131,7 @@ Run `localscribe COMMAND --help` for all options.
 | 4. join | Each word gets the speaker whose turns cover most of the word. Voice prints give names. |
 | 5. frames | The tool picks the frame times, writes the images, and drops near-duplicates. |
 | 6. write | The tool writes the output files. |
+| 7. tasks | A local text model runs the tasks of `--tasks` or `[llm] after_run`. This step is optional. |
 
 Each step saves its result in `OUT/.work/`. A new run reuses a saved result when the inputs of the step did not change. For example, a run with a new frame mode does not transcribe the audio again. Use `--fresh` to run every step again. The file `OUT/.work/log.jsonl` holds the run time of each step.
 
@@ -254,7 +259,117 @@ A local vision model can write one line for each frame. Then a text-only model c
 uv run localscribe talk.mp4 --describe --describe-model qwen/qwen3.5-4b
 ```
 
-The tool calls a server with the OpenAI chat completions API, for example [LM Studio](https://lmstudio.ai) (`http://localhost:1234/v1`, the default) or Ollama (`http://localhost:11434/v1`). Set the server with `[describe] endpoint`. `localscribe doctor` lists the models of the server.
+The tool calls a server with the OpenAI chat completions API, for example [LM Studio](https://lmstudio.ai) (`http://localhost:1234/v1`, the default) or Ollama (`http://localhost:11434/v1`). Frame notes use the server of `[llm] endpoint`. To use a different server for frame notes only, set `[describe] endpoint`. `localscribe doctor` lists the models of the server.
+
+## Tasks
+
+A task is a prompt with a name. A local text model runs the prompt on a finished transcript and writes the answer to a file. The tool has three built-in tasks:
+
+| Task | Output | What it does |
+|---|---|---|
+| `cleanup` | `transcript.clean.md`, `.srt`, `.vtt` | Corrects the words that the speech model heard wrong, the spelling of names, and the punctuation. Removes filler words. The times and the speakers stay. |
+| `summary` | `summary.md` | Writes what the recording is about, the main points, and the decisions. |
+| `actions` | `actions.md` | Lists the action items with the owner, the due date, and the time in the transcript. |
+
+### Set up the model server
+
+The tool calls a server with the OpenAI chat completions API. [LM Studio](https://lmstudio.ai) is the default (`http://localhost:1234/v1`). Ollama (`http://localhost:11434/v1`), llama.cpp, and `mlx_lm.server` also work.
+
+1. Load a text model in LM Studio and start its server.
+2. Set the model in the settings file:
+
+   ```toml
+   [llm]
+   model = "qwen/qwen3-32b"
+   context_tokens = 32000
+   ```
+
+3. Run `localscribe doctor`. It shows the models of the server. With LM Studio, it also shows the context length of the loaded model.
+
+When the server is on your Mac, the text does not leave your Mac. When you set a remote server, the transcript goes to that server.
+
+### Run tasks
+
+Run tasks on an output folder:
+
+```bash
+uv run localscribe task talk/ cleanup summary actions
+```
+
+Or run them at the end of each run and each live session:
+
+```bash
+uv run localscribe talk.mp4 --tasks cleanup,summary,actions
+```
+
+To run tasks after each run by default, set `[llm] after_run = ["cleanup", "summary"]`. Use `--no-tasks` to skip them one time.
+
+The tasks run in the given order. Put `cleanup` first. The tasks after it then read the clean text.
+
+### Give context
+
+Notes about the recording help the model. Give the subject, the names of the people, and the terms that the speech model can get wrong:
+
+```bash
+uv run localscribe task talk/ cleanup summary --context "Weekly sync of the web team. Priya leads the team."
+uv run localscribe task talk/ summary --context @agenda.md
+```
+
+The output folder keeps the notes in `.work/context.txt`. Later tasks on the same folder use them, so give them one time only. The glossary of `[transcribe] vocab` also goes to the model.
+
+### Make your own tasks
+
+Add a table `[tasks.NAME]` to the settings file. A table with the name of a built-in task changes that task.
+
+```toml
+[tasks.questions]
+prompt = """
+List the open questions of this meeting. For each question, give the person who asked it.
+
+Notes: {context}
+
+{transcript}
+"""
+output = "questions.md"
+model = "google/gemma-4-12b"     # optional: a different model for this task
+
+[tasks.summary]
+prompt_file = "~/.config/localscribe/prompts/summary.md"
+```
+
+| Key | Meaning |
+|---|---|
+| `prompt` | The prompt. |
+| `prompt_file` | A file with the prompt. It replaces `prompt`. |
+| `output` | The output file in the output folder. Default: `NAME.md`. |
+| `model` | The model for this task. Default: `[llm] model`. |
+| `kind` | `text` (default) or `cleanup`. |
+
+A prompt can use these fields:
+
+| Field | Value |
+|---|---|
+| `{transcript}` | The transcript, one line for each segment: `[00:04:10] Alice: text`. When a prompt has no `{transcript}`, the tool adds the transcript at the end. |
+| `{context}` | The notes of `--context`. |
+| `{speakers}` | The speaker names. |
+| `{vocab}` | The glossary of `[transcribe] vocab`. |
+| `{title}` | The name of the source file. |
+| `{duration}` | The length of the recording, for example `00:41:10`. |
+| `{date}` | The date of today. |
+
+### Long transcripts
+
+A transcript that is longer than half of `[llm] context_tokens` goes to the model in parts. The task runs on each part, and then one more request joins the results. Set `context_tokens` to the context length of the loaded model, or less.
+
+The `cleanup` task always sends the transcript in batches of about 6,000 characters. Each batch also gets the last three lines of the batch before it.
+
+### How cleanup keeps the times
+
+The `cleanup` task sends numbered lines and asks for the same numbers back. Each clean line keeps the start time, the end time, and the speaker of its line. A clean word that matches an original word gets the times of that word, so the subtitles stay in time.
+
+The tool compares each clean line with its original line. When the two lines have less than 60% of their words in common, the tool keeps the original line. Filler words and repeated words do not count in this check. This stops a model from adding text that nobody said. Change the limit with `[tasks.cleanup] min_similarity`. `OUT/.work/clean.json` shows the status of each line: `same`, `changed`, `rejected`, or `missing`.
+
+The raw transcript does not change. When a new run changes the transcript, the old clean text no longer applies. Run the `cleanup` task again.
 
 ## Output files
 
@@ -264,6 +379,8 @@ The tool calls a server with the OpenAI chat completions API, for example [LM St
 | `transcript.json` | The source facts, the models, the speakers and their match scores, the segments, the words (start, end, text, speaker, confidence), the speaker turns, and the frames (time, file, reason, note). |
 | `transcript.srt`, `transcript.vtt` | Subtitles with speaker names. |
 | `frames/` | The images, named by time and reason, for example `00-04-10_scene.jpg`. |
+| `transcript.clean.md`, `.srt`, `.vtt` | The transcript after the `cleanup` task. |
+| `summary.md`, `actions.md` | The results of the `summary` and `actions` tasks. Each task sets its own output file. |
 
 In `transcript.md`, a word with a confidence below 0.35 has the mark `(?)`. Change the limit with `[transcribe] low_confidence`. The value 0 turns the mark off.
 
@@ -302,6 +419,7 @@ Whisper reads the list as earlier text, so these words become more likely. The `
 - The diarization model finds up to 8 speakers.
 - pyannote is not supported yet.
 - Live sessions record one input device. They cannot record the system audio directly yet.
+- A task is only as good as its model. A small model can miss action items or change words. The cleanup check catches large changes, but not small ones.
 
 ## Development
 

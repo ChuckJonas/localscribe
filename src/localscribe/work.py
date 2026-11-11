@@ -11,6 +11,8 @@ without the steps before it.
         joined.json     words with speakers, and segments by speaker (step: join)
         names.json      speaker names from voice prints and from rename (steps: join, rename)
         frames.json     the frame times, files, and notes (step: frames)
+        context.txt     the notes of the user for the tasks (--context)
+        clean.json      the clean text of each segment (task: cleanup)
         log.jsonl       one line for each step run, with its time
 """
 

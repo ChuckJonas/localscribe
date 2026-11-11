@@ -171,3 +171,17 @@ def write_all(out: Path, source: dict, words: list[Word], segments: list[Segment
         (out / name).write_text(text)
         written.append(out / name)
     return written
+
+
+def write_clean(md: Path, source: dict, words: list[Word], segments: list[Segment], names: dict,
+                frames: list[Frame], with_speakers: bool) -> list[Path]:
+    """The clean transcript of a cleanup task: Markdown, SRT, and VTT. It has no confidence marks."""
+    title = f"{Path(source.get('file', 'source')).name} (clean)"
+    files = {
+        md: build_markdown(title, source.get("duration"), words, segments, names, frames, 0.0, with_speakers),
+        md.with_suffix(".srt"): build_srt(words, segments, names, with_speakers),
+        md.with_suffix(".vtt"): build_vtt(words, segments, names, with_speakers),
+    }
+    for path, text in files.items():
+        path.write_text(text)
+    return list(files)

@@ -3,6 +3,7 @@
     localscribe FILE [options]               run all steps on a video or audio file
     localscribe live [--device NAME]         record and transcribe while people speak
     localscribe rename OUT 1=Alice --remember
+    localscribe task OUT summary actions     run prompts with a local text model
     localscribe voices list | add | remove
     localscribe models list | pull
     localscribe doctor
@@ -19,8 +20,8 @@ from pathlib import Path
 from . import __version__
 from . import config as config_mod
 
-COMMANDS = {"run", "live", "extract", "transcribe", "diarize", "join", "frames", "write", "rename", "voices", "models",
-            "doctor", "config"}
+COMMANDS = {"run", "live", "extract", "transcribe", "diarize", "join", "frames", "write", "rename", "task", "voices",
+            "models", "doctor", "config"}
 
 
 def split_list(text: str) -> list[str]:
@@ -64,6 +65,24 @@ def add_frame_options(p: argparse.ArgumentParser) -> None:
     g.add_argument("--describe-model", help="The vision model on the server, for example qwen/qwen3.5-4b.")
 
 
+def add_llm_options(p: argparse.ArgumentParser, after_run: bool = True) -> None:
+    g = p.add_argument_group("tasks")
+    if after_run:
+        g.add_argument("--tasks", help="Tasks to run at the end, for example cleanup,summary,actions.")
+        g.add_argument("--no-tasks", dest="tasks", action="store_const", const="", help="Run no tasks at the end.")
+    g.add_argument("--context", help="Notes about the recording for the tasks: \"Weekly sync of the web team\" "
+                                     "or @notes.md. The output folder keeps the notes for later tasks.")
+    g.add_argument("--llm-model", help="The text model on the server, for example qwen/qwen3-32b.")
+    g.add_argument("--llm-endpoint", help="The server address. Default: http://localhost:1234/v1 (LM Studio).")
+
+
+def read_context(args) -> str | None:
+    text = getattr(args, "context", None)
+    if text is None:
+        return None
+    return Path(text[1:]).expanduser().read_text() if text.startswith("@") else text
+
+
 def apply_args(settings: config_mod.Settings, args: argparse.Namespace) -> None:
     pairs = {
         "hf_home": "cache.hf_home", "offline": "cache.offline", "voices": "voices.dir",
@@ -72,6 +91,7 @@ def apply_args(settings: config_mod.Settings, args: argparse.Namespace) -> None:
         "min_gap": "frames.min_gap", "max_gap": "frames.max_gap", "dedupe": "frames.dedupe",
         "describe": "describe.enabled", "describe_model": "describe.model",
         "live_device": "live.device", "live_final": "live.final",
+        "llm_model": "llm.model", "llm_endpoint": "llm.endpoint",
     }
     for attr, key in pairs.items():
         value = getattr(args, attr, None)
@@ -81,6 +101,8 @@ def apply_args(settings: config_mod.Settings, args: argparse.Namespace) -> None:
         settings.set("transcribe.vocab", split_list(args.vocab))
     if getattr(args, "at", None):
         settings.set("frames.mode", "times")
+    if getattr(args, "tasks", None) is not None:
+        settings.set("llm.after_run", split_list(args.tasks))
 
 
 def at_times(args) -> list[float] | None:
@@ -103,6 +125,7 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--fresh", action="store_true", help="Run every step again. Do not reuse saved results.")
     add_model_options(r)
     add_frame_options(r)
+    add_llm_options(r)
     add_common(r)
 
     lv = sub.add_parser("live", help="Record from an input device and transcribe while people speak.")
@@ -116,6 +139,7 @@ def parser() -> argparse.ArgumentParser:
     lv.add_argument("--input-file", type=Path, help="Use a file as the input, for tests and demos.")
     lv.add_argument("--fast", action="store_true", help="With --input-file: do not wait for real time.")
     add_model_options(lv)
+    add_llm_options(lv)
     add_common(lv)
 
     e = sub.add_parser("extract", help="Step 1: write the audio and read the media facts.")
@@ -141,6 +165,13 @@ def parser() -> argparse.ArgumentParser:
     rn.add_argument("names", nargs="+", metavar="SPEAKER=NAME", help="For example 1=Alice. 1= removes the name.")
     rn.add_argument("--remember", action="store_true", help="Also save a voice sample of each named speaker.")
     add_common(rn)
+
+    t = sub.add_parser("task", help="Run tasks with a local text model: localscribe task OUT summary actions.")
+    t.add_argument("out", type=Path, nargs="?", help="The output folder of an earlier run.")
+    t.add_argument("names", nargs="*", metavar="TASK", help="The tasks to run, in order. Default: [llm] after_run.")
+    t.add_argument("--list", action="store_true", help="List the tasks and stop.")
+    add_llm_options(t, after_run=False)
+    add_common(t)
 
     v = sub.add_parser("voices", help="Manage voice prints.")
     vs = v.add_subparsers(dest="voices_command", metavar="ACTION", required=True)
@@ -195,15 +226,20 @@ def main(argv: list[str] | None = None) -> int:
     from .work import WorkDir
 
     cmd = args.command
+    if cmd in ("run", "live") and settings.get("llm.after_run") and not getattr(args, "list_devices", False):
+        from . import tasks
+
+        tasks.check(settings, settings.get("llm.after_run"))
     if cmd == "run":
         out = args.out or Path.cwd() / args.file.stem
         files = pipeline.run(settings, args.file, out, fresh=args.fresh, at=at_times(args))
+        status = after_run(settings, out, read_context(args), files)
         print("\nWrote:")
         for f in files:
             print(f"  {f}")
         if (out / "frames").exists():
             print(f"  {out / 'frames'}/")
-        return 0
+        return status
     if cmd == "live":
         return live_command(settings, args)
     if cmd == "extract":
@@ -227,6 +263,8 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "rename":
         pipeline.rename(settings, WorkDir(args.out), pipeline.parse_mapping(args.names), args.remember)
         return 0
+    if cmd == "task":
+        return task_command(settings, args)
     if cmd == "voices":
         return voices_command(settings, args)
     if cmd == "models":
@@ -256,7 +294,60 @@ def live_command(settings, args) -> int:
     else:
         source = live.DeviceSource(live.find_device(settings.get("live.device")))
     out = args.out or Path.cwd() / time.strftime("live-%Y%m%d-%H%M%S")
-    files = live.run(settings, out, source, args.duration, bool(settings.get("live.final")))
+    final = bool(settings.get("live.final"))
+    files = live.run(settings, out, source, args.duration, final)
+    status = 0
+    if final:
+        status = after_run(settings, out, read_context(args), files)
+    elif settings.get("llm.after_run"):
+        print("The tasks need the final pass. Run them later with: localscribe task OUT")
+    print("\nWrote:")
+    for f in files:
+        print(f"  {f}")
+    return status
+
+
+def after_run(settings, out: Path, notes: str | None, files: list[Path]) -> int:
+    """Runs the [llm] after_run tasks. A failed task does not change the transcript."""
+    from . import tasks
+    from .work import WorkDir
+
+    wd = WorkDir(out)
+    names = settings.get("llm.after_run")
+    if notes is not None:
+        tasks.context(wd, notes)
+    if not names or not (wd.has("joined.json") or wd.has("words.json")):
+        return 0
+    try:
+        files += tasks.run(settings, wd, names)
+    except RuntimeError as e:
+        print(f"\nA task failed: {e}\nThe transcript is complete. Run the tasks again with: "
+              f"localscribe task {out} {' '.join(names)}")
+        return 1
+    return 0
+
+
+def task_command(settings, args) -> int:
+    from . import tasks
+    from .work import WorkDir
+
+    if args.list or args.out is None:
+        for name in tasks.names(settings):
+            t = tasks.get(settings, name)
+            print(f"{name:12} {t.kind:8} {t.output:22} model: {t.model or '(not set)'}")
+        auto = settings.get("llm.after_run")
+        print(f"\nAfter each run: {', '.join(auto) if auto else 'none'} ([llm] after_run, or --tasks)")
+        return 0
+    names = args.names or settings.get("llm.after_run")
+    if not names:
+        print("Name the tasks to run, for example: localscribe task OUT summary. "
+              "'localscribe task --list' lists the tasks.")
+        return 1
+    try:
+        files = tasks.run(settings, WorkDir(args.out), names, read_context(args))
+    except RuntimeError as e:
+        print(f"The task failed: {e}")
+        return 1
     print("\nWrote:")
     for f in files:
         print(f"  {f}")
