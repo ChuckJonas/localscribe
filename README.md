@@ -33,7 +33,7 @@ You do not need to install ffmpeg. The tool uses the ffmpeg binary of the `image
 1. Clone the repo and install the packages:
 
    ```bash
-   git clone https://github.com/<owner>/localscribe.git && cd localscribe && uv sync
+   git clone https://github.com/ChuckJonas/localscribe.git && cd localscribe && uv sync
    ```
 
 2. Check the setup:
@@ -122,6 +122,8 @@ Each step also has its own command: `extract`, `transcribe`, `diarize`, `join`, 
 Run `localscribe COMMAND --help` for all options.
 
 ## Pipeline
+
+![The localscribe pipeline: extract, transcribe and diarize in parallel, join, frames, write, and optional tasks](docs/pipeline.svg)
 
 | Step | What it does |
 |---|---|
